@@ -62,6 +62,8 @@ func main() {
 	if _, err := proxyAddress(cfg.Proxy); err == nil {
 		metadata.setProxy(cfg.Proxy)
 	}
+	stopOverlay := startOverlay(store, metadata, configPath)
+	defer stopOverlay()
 	status := widget.NewLabel("Twitch: не подключён")
 	status.Wrapping = fyne.TextWrapWord
 	playerStatus := widget.NewLabel("Плеер не подключён")
