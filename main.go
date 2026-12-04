@@ -14,14 +14,16 @@ import (
 	"apptrix.org/components/widget/webview"
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
 func main() {
 	a := app.NewWithID("local.twitchmusic.bot")
-	w := a.NewWindow("Twitch Music Bot v0.2")
+	w := a.NewWindow("Twitch Music Bot v0.3")
 	w.Resize(fyne.NewSize(1200, 760))
 	fail := func(e error) {
 		if e != nil {
@@ -60,6 +62,11 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	defer p.close()
+	metadata := newMetadata()
+	go metadata.run(ctx, store)
+	if _, err := proxyAddress(cfg.Proxy); err == nil {
+		metadata.setProxy(cfg.Proxy)
+	}
 	status := widget.NewLabel("Twitch: не подключён")
 	status.Wrapping = fyne.TextWrapWord
 	playerStatus := widget.NewLabel("Плеер не подключён")
@@ -93,11 +100,47 @@ func main() {
 		return v, writeJSON(configPath, v)
 	}
 	var shown []Track
+	var shownMeta []VideoMeta
+	var watchRev uint64
+	var watching bool
+	var lastNotice string
+	var refreshMode func(State)
+	var updateWatchControls func()
+	thumb := canvas.NewImageFromResource(theme.FileImageIcon())
+	thumb.FillMode = canvas.ImageFillContain
+	thumb.SetMinSize(fyne.NewSize(96, 54))
+	var thumbID string
+	var thumbLoaded bool
 	var selected string
-	queue := widget.NewList(func() int { return len(shown) }, func() fyne.CanvasObject { return widget.NewLabel("Трек") }, func(i widget.ListItemID, obj fyne.CanvasObject) {
+	queue := widget.NewList(func() int { return len(shown) }, func() fyne.CanvasObject {
+		img := canvas.NewImageFromResource(theme.FileImageIcon())
+		img.FillMode = canvas.ImageFillContain
+		img.SetMinSize(fyne.NewSize(64, 40))
+		label := widget.NewLabel("Трек")
+		label.Truncation = fyne.TextTruncateEllipsis
+		return container.NewBorder(nil, nil, img, nil, label)
+	}, func(i widget.ListItemID, obj fyne.CanvasObject) {
 		if i >= 0 && i < len(shown) {
 			t := shown[i]
-			obj.(*widget.Label).SetText(fmt.Sprintf("%02d. %s  |  %s", i+1, t.Video, t.User))
+			m := shownMeta[i]
+			name := m.Title
+			if name == "" {
+				name = t.Video
+			}
+			row := obj.(*fyne.Container)
+			// Border layout stores center before its edge objects.
+			for _, child := range row.Objects {
+				switch c := child.(type) {
+				case *widget.Label:
+					c.SetText(fmt.Sprintf("%02d. %s  |  %s", i+1, name, t.User))
+				case *canvas.Image:
+					c.Resource = theme.FileImageIcon()
+					if len(m.Thumbnail) > 0 {
+						c.Resource = fyne.NewStaticResource(t.Video+".jpg", m.Thumbnail)
+					}
+					c.Refresh()
+				}
+			}
 		}
 	})
 	queue.OnSelected = func(i widget.ListItemID) {
@@ -108,34 +151,69 @@ func main() {
 	queue.OnUnselected = func(i widget.ListItemID) { selected = "" }
 	refreshUI := func() {
 		s := store.snapshot()
+		if refreshMode != nil {
+			refreshMode(s)
+			s = store.snapshot()
+		}
 		if s.Current == nil {
 			current.SetText("Сейчас: —")
+			if thumbID != "" {
+				thumbID = ""
+				thumbLoaded = false
+				thumb.Resource = theme.FileImageIcon()
+				thumb.Refresh()
+			}
 		} else {
 			mode := "воспроизведение запрошено"
 			if s.Paused {
 				mode = "пауза"
 			}
 			name := s.Current.Video
+			m := metadata.get(s.Current.Video)
+			if m.Title != "" {
+				name = m.Title
+			}
+			if thumbID != s.Current.Video || thumbLoaded != (len(m.Thumbnail) > 0) {
+				thumbID = s.Current.Video
+				thumbLoaded = len(m.Thumbnail) > 0
+				thumb.Resource = theme.FileImageIcon()
+				if thumbLoaded {
+					thumb.Resource = fyne.NewStaticResource(thumbID+".jpg", m.Thumbnail)
+				}
+				thumb.Refresh()
+			}
 			info := p.telemetry()
 			if info.Revision == s.Revision && info.Title != "" {
-				name = info.Title
+				if !watching {
+					name = info.Title
+				}
 			}
 			current.SetText(fmt.Sprintf("Сейчас: %s • %s (%s)", name, s.Current.User, mode))
 		}
 		info := p.telemetry()
-		if s.Current != nil && info.Revision == s.Revision && info.Duration > 0 {
+		if !watching && s.Current != nil && info.Revision == s.Revision && info.Duration > 0 {
 			progress.SetValue(min(1, info.Position/info.Duration))
 			position.SetText(clock(info.Position) + " / " + clock(info.Duration))
 		} else {
 			progress.SetValue(0)
 			position.SetText("0:00 / 0:00")
 		}
-		playerStatus.SetText(p.status())
+		if watching {
+			playerStatus.SetText("Обычная страница YouTube: управление внутри видео; завершение вручную.")
+		} else if lastNotice != "" {
+			playerStatus.SetText(lastNotice + " | " + p.status())
+		} else {
+			playerStatus.SetText(p.status())
+		}
 		counts.SetText(fmt.Sprintf("В очереди: %d   •   Ожидают обработки баллов: %d", len(s.Queue), len(s.Settlements)))
+		nextMeta := make([]VideoMeta, len(s.Queue))
+		for i, t := range s.Queue {
+			nextMeta[i] = metadata.get(t.Video)
+		}
 		changed := len(shown) != len(s.Queue)
 		if !changed {
 			for i := range shown {
-				if shown[i].ID != s.Queue[i].ID {
+				if shown[i].ID != s.Queue[i].ID || shownMeta[i].Title != nextMeta[i].Title || len(shownMeta[i].Thumbnail) != len(nextMeta[i].Thumbnail) {
 					changed = true
 					break
 				}
@@ -145,6 +223,7 @@ func main() {
 			old := selected
 			queue.UnselectAll()
 			shown = s.Queue
+			shownMeta = nextMeta
 			queue.Refresh()
 			for i, t := range shown {
 				if t.ID == old {
@@ -258,6 +337,151 @@ func main() {
 	placeholder.Wrapping = fyne.TextWrapWord
 	playerHost := container.NewStack(placeholder)
 	openPlayer := widget.NewButton("Запустить плеер", nil)
+	watchButton := widget.NewButton("Открыть обычный YouTube", nil)
+	doneButton := widget.NewButton("Трек сыграл", nil)
+	cancelWatch := widget.NewButton("Не сыграл / возврат", nil)
+	backButton := widget.NewButton("Вернуться в IFrame", nil)
+	watchButton.Disable()
+	doneButton.Disable()
+	cancelWatch.Disable()
+	backButton.Disable()
+	var playButton, pauseButton, retryButton, skipButton *widget.Button
+	updateWatchControls = func() {
+		if watching {
+			doneButton.Enable()
+			cancelWatch.Enable()
+			backButton.Enable()
+			watchButton.Disable()
+			playButton.Disable()
+			pauseButton.Disable()
+			retryButton.Disable()
+			skipButton.Disable()
+			volume.Disable()
+			openPlayer.Disable()
+		} else {
+			doneButton.Disable()
+			cancelWatch.Disable()
+			backButton.Disable()
+			playButton.Enable()
+			pauseButton.Enable()
+			retryButton.Enable()
+			skipButton.Enable()
+			volume.Enable()
+			openPlayer.Enable()
+			if view != nil && store.snapshot().Current != nil {
+				watchButton.Enable()
+			} else {
+				watchButton.Disable()
+			}
+		}
+	}
+	loadLocal := func() {
+		watching = false
+		lastNotice = ""
+		p.starting()
+		u, _ := url.Parse(p.address)
+		if view != nil {
+			view.Load(u)
+		}
+		updateWatchControls()
+	}
+	openWatch := func(s State) {
+		if view == nil || s.Current == nil || watching {
+			return
+		}
+		u, e := watchURL(s.Current.Video)
+		if e != nil {
+			fail(e)
+			return
+		}
+		watchRev = s.Revision
+		watching = true
+		p.enterWatch()
+		view.Load(u)
+		updateWatchControls()
+	}
+	watchButton.OnTapped = func() { openWatch(store.snapshot()); refreshUI() }
+	doneButton.OnTapped = func() {
+		rev := watchRev
+		dialog.ShowConfirm("Трек завершён?", "Подтверди, только если ролик действительно проигран.", func(ok bool) {
+			if !ok || !watching || watchRev != rev {
+				return
+			}
+			if e := store.finish(rev, "FULFILLED"); e != nil {
+				fail(e)
+				return
+			}
+			loadLocal()
+			refreshUI()
+		}, w)
+	}
+	cancelWatch.OnTapped = func() {
+		if !watching {
+			return
+		}
+		if e := store.finish(watchRev, "CANCELED"); e != nil {
+			fail(e)
+			return
+		}
+		loadLocal()
+		refreshUI()
+	}
+	backButton.OnTapped = func() {
+		if !watching {
+			return
+		}
+		if e := store.retry(); e != nil {
+			fail(e)
+			return
+		}
+		if e := store.pause(); e != nil {
+			fail(e)
+			return
+		}
+		loadLocal()
+		refreshUI()
+	}
+	var handledRev uint64
+	var handledCode int
+	refreshMode = func(s State) {
+		if watching {
+			if s.Current == nil || s.Revision != watchRev {
+				loadLocal()
+			}
+			return
+		}
+		if view == nil {
+			return
+		}
+		if s.Current == nil {
+			watchButton.Disable()
+		} else {
+			watchButton.Enable()
+		}
+		f := p.failed()
+		if f.Code == 0 || s.Current == nil || s.Revision != f.Revision || (handledRev == f.Revision && handledCode == f.Code) {
+			return
+		}
+		handledRev, handledCode = f.Revision, f.Code
+		switch failureAction(f.Code) {
+		case "watch":
+			if !s.Paused {
+				openWatch(s)
+			} else {
+				lastNotice = "Встраивание запрещено. Нажми «Открыть обычный YouTube»."
+			}
+		case "refund":
+			if e := store.finish(f.Revision, "CANCELED"); e != nil {
+				handledCode = 0
+				fail(e)
+				return
+			}
+			lastNotice = fmt.Sprintf("Пропущено: %s (YouTube %d); возврат поставлен в очередь", s.Current.Video, f.Code)
+			p.clearFailure()
+		default:
+			lastNotice = "Ошибка плеера. Повтори или пропусти трек."
+		}
+	}
 	openPlayer.OnTapped = func() {
 		v, e := readConfig()
 		if e != nil {
@@ -272,8 +496,12 @@ func main() {
 		go func() {
 			e := checkProxy(v.Proxy)
 			fyne.Do(func() {
-				defer openPlayer.Enable()
-				if ctx.Err() != nil {
+				defer func() {
+					if !watching {
+						openPlayer.Enable()
+					}
+				}()
+				if ctx.Err() != nil || watching {
 					return
 				}
 				if e != nil {
@@ -293,6 +521,7 @@ func main() {
 					}
 					view = native
 					activeProxy = v.Proxy
+					metadata.setProxy(v.Proxy)
 					playerHost.Objects = []fyne.CanvasObject{view}
 					playerHost.Refresh()
 					openPlayer.SetText("Перезагрузить плеер")
@@ -309,7 +538,25 @@ func main() {
 			})
 		}()
 	}
-	controls := container.NewGridWithColumns(4, widget.NewButton("Играть", func() { action(store.play) }), widget.NewButton("Пауза", func() { action(store.pause) }), widget.NewButton("Повторить", func() { action(store.retry) }), widget.NewButton("Пропуск / возврат", func() { action(func() error { return store.finish(store.snapshot().Revision, "CANCELED") }) }))
+	playButton = widget.NewButton("Играть", func() {
+		lastNotice = ""
+		s := store.snapshot()
+		f := p.failed()
+		if s.Current != nil && f.Revision == s.Revision && failureAction(f.Code) == "watch" {
+			if e := store.play(); e != nil {
+				fail(e)
+				return
+			}
+			openWatch(store.snapshot())
+			refreshUI()
+			return
+		}
+		action(store.play)
+	})
+	pauseButton = widget.NewButton("Пауза", func() { action(store.pause) })
+	retryButton = widget.NewButton("Повторить", func() { lastNotice = ""; action(store.retry) })
+	skipButton = widget.NewButton("Пропуск / возврат", func() { action(func() error { return store.finish(store.snapshot().Revision, "CANCELED") }) })
+	controls := container.NewGridWithColumns(4, playButton, pauseButton, retryButton, skipButton)
 	edit := container.NewGridWithColumns(4, widget.NewButton("↑ Выше", func() { choose(func(id string) error { return store.move(id, -1) }) }), widget.NewButton("↓ Ниже", func() { choose(func(id string) error { return store.move(id, 1) }) }), widget.NewButton("Удалить", func() { choose(store.remove) }), widget.NewButton("Очистить", func() {
 		dialog.ShowConfirm("Очистить очередь", "Удалить ожидающие треки и вернуть баллы?", func(ok bool) {
 			if ok {
@@ -317,11 +564,11 @@ func main() {
 			}
 		}, w)
 	}))
-	top := container.NewVBox(widget.NewLabelWithStyle("Twitch Music Bot", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), status, playerStatus, current, controls, container.NewBorder(nil, nil, widget.NewLabel("Громкость"), nil, volume), widget.NewSeparator(), container.NewBorder(nil, nil, nil, widget.NewButton("Добавить", add), input), counts)
+	top := container.NewVBox(widget.NewLabelWithStyle("Twitch Music Bot", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), status, playerStatus, container.NewBorder(nil, nil, thumb, nil, current), controls, container.NewBorder(nil, nil, widget.NewLabel("Громкость"), nil, volume), widget.NewSeparator(), container.NewBorder(nil, nil, nil, widget.NewButton("Добавить", add), input), counts)
 	queueTab := container.NewBorder(top, edit, nil, nil, queue)
 	settings := container.NewVBox(widget.NewForm(widget.NewFormItem("Twitch Client ID", client), widget.NewFormItem("Название награды", title), widget.NewFormItem("Баллов", cost), widget.NewFormItem("Прокси Happ", proxy)), container.NewGridWithColumns(2, connect, disconnect), widget.NewLabel("После изменения прокси перезапусти приложение."), widget.NewButton("Сохранить настройки", func() { _, e := readConfig(); fail(e) }), widget.NewLabel("Данные: "+dir))
 	tabs := container.NewAppTabs(container.NewTabItem("Очередь", queueTab), container.NewTabItem("Настройки", container.NewVScroll(settings)))
-	playerPanel := container.NewBorder(container.NewVBox(widget.NewLabelWithStyle("YouTube • встроенный плеер", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), openPlayer), container.NewVBox(position, progress, widget.NewLabel("Для запуска нажми кнопку внутри плеера.")), nil, nil, playerHost)
+	playerPanel := container.NewBorder(container.NewVBox(widget.NewLabelWithStyle("YouTube • встроенный плеер", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), openPlayer, watchButton), container.NewVBox(position, progress, container.NewGridWithColumns(2, doneButton, cancelWatch), backButton, widget.NewLabel("В обычном YouTube управляй видео внутри страницы.")), nil, nil, playerHost)
 	split := container.NewHSplit(tabs, playerPanel)
 	split.Offset = 0.55
 	w.SetContent(split)

@@ -20,14 +20,16 @@ import (
 var playerHTML string
 
 type Player struct {
-	store   *Store
-	mu      sync.Mutex
-	last    time.Time
-	message string
-	address string
-	server  *http.Server
-	info    PlayerInfo
-	started time.Time
+	store     *Store
+	mu        sync.Mutex
+	last      time.Time
+	message   string
+	address   string
+	server    *http.Server
+	info      PlayerInfo
+	started   time.Time
+	failure   PlayerFailure
+	watchMode bool
 }
 
 func startPlayer(s *Store) (*Player, error) {
@@ -80,12 +82,16 @@ func startPlayer(s *Store) (*Player, error) {
 			Revision             uint64
 			Kind, Message, Title string
 			Position, Duration   float64
+			Code                 int
 		}
 		if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&v); e != nil {
 			http.Error(w, "bad event", 400)
 			return
 		}
-		if v.Revision != s.snapshot().Revision {
+		p.mu.Lock()
+		watching := p.watchMode
+		p.mu.Unlock()
+		if watching || v.Revision != s.snapshot().Revision {
 			w.WriteHeader(204)
 			return
 		}
@@ -98,6 +104,12 @@ func startPlayer(s *Store) (*Player, error) {
 		case "error", "playing", "ready", "blocked", "paused", "loading":
 			p.mu.Lock()
 			p.message = v.Message
+			if v.Kind == "error" && v.Code != 0 {
+				p.failure = PlayerFailure{v.Revision, v.Code, v.Message}
+			}
+			if v.Kind == "playing" && p.failure.Revision == v.Revision {
+				p.failure = PlayerFailure{}
+			}
 			p.mu.Unlock()
 		case "progress":
 			if v.Position >= 0 && v.Duration >= 0 {
@@ -114,6 +126,37 @@ func startPlayer(s *Store) (*Player, error) {
 }
 
 // PlayerInfo is live telemetry, not the persistent queue.
+type PlayerFailure struct {
+	Revision uint64
+	Code     int
+	Message  string
+}
+
+func (p *Player) failed() PlayerFailure { p.mu.Lock(); defer p.mu.Unlock(); return p.failure }
+func (p *Player) enterWatch() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.watchMode = true
+	p.failure = PlayerFailure{}
+}
+func (p *Player) clearFailure() { p.mu.Lock(); defer p.mu.Unlock(); p.failure = PlayerFailure{} }
+func watchURL(id string) (*url.URL, error) {
+	if !videoID.MatchString(id) {
+		return nil, errors.New("Некорректное видео")
+	}
+	return url.Parse("https://www.youtube.com/watch?v=" + id)
+}
+func failureAction(code int) string {
+	switch code {
+	case 101, 150:
+		return "watch"
+	case 2, 100:
+		return "refund"
+	default:
+		return "retry"
+	}
+}
+
 type PlayerInfo struct {
 	Revision           uint64
 	Title              string
@@ -146,9 +189,11 @@ func (p *Player) starting() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.started = time.Now()
+	p.watchMode = false
 	p.last = time.Time{}
 	p.message = ""
 	p.info = PlayerInfo{}
+	p.failure = PlayerFailure{}
 }
 func proxyAddress(proxy string) (*url.URL, error) {
 	u, e := url.Parse(proxy)

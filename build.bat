@@ -11,7 +11,7 @@ echo [2/4] Downloading Go modules
 go mod tidy -v
 if errorlevel 1 goto fail
 echo [3/4] Running core tests
-go test -v -timeout=30s core.go twitch.go player.go core_test.go
+go test -v -timeout=30s core.go twitch.go player.go metadata.go core_test.go metadata_test.go
 if errorlevel 1 goto fail
 echo [4/4] Compiling GUI - first build may take a while
 go build -v -o TwitchMusicBot.exe .
