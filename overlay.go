@@ -52,6 +52,20 @@ func overlayHandler(s *Store, m *Metadata, configPath string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(out)
 	})
+	mux.HandleFunc("/overlay/frame", func(w http.ResponseWriter, r *http.Request) {
+		n := s.snapshot()
+		if n.Current == nil || n.Current.ID != r.URL.Query().Get("id") {
+			http.NotFound(w, r)
+			return
+		}
+		b := overlayFrames.get(n.Current.ID, n.Revision)
+		if len(b) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write(b)
+	})
 	mux.HandleFunc("/overlay/cover", func(w http.ResponseWriter, r *http.Request) {
 		n := s.snapshot()
 		if n.Current == nil || n.Current.ID != r.URL.Query().Get("id") {

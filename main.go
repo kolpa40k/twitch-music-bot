@@ -362,6 +362,7 @@ func main() {
 	doneButton.Disable()
 	var playButton, pauseButton, retryButton, skipButton *widget.Button
 	resetWatch := func() {
+		overlayFrames.clear()
 		serial++ // ignore late asynchronous script results
 		requestInFlight = false
 		watching = false
@@ -658,6 +659,69 @@ func main() {
 				return
 			case <-tick.C:
 				fyne.Do(refreshUI)
+			}
+		}
+	}()
+
+	// Capture only while a browser source requests frames. All WebView calls run on the UI thread.
+	var frameBusy bool
+	capture := func() {
+		if ctx.Err() != nil || frameBusy || !overlayFrames.requested() || view == nil || homeMode || !watching || view.Loading() {
+			return
+		}
+		s := store.snapshot()
+		if s.Current == nil {
+			return
+		}
+		bridge, ok := view.(interface {
+			ExecuteScript(string, func(string, error))
+			CaptureJPEG(func([]byte, error))
+		})
+		if !ok {
+			return
+		}
+		ticket := serial
+		id, video, rev := s.Current.ID, s.Current.Video, s.Revision
+		valid := func() bool {
+			n := store.snapshot()
+			return ctx.Err() == nil && serial == ticket && !homeMode && n.Current != nil && n.Current.ID == id && n.Revision == rev
+		}
+		frameBusy = true
+		bridge.ExecuteScript(frameScript(video), func(raw string, e error) {
+			var r frameRect
+			if e != nil || !valid() || json.Unmarshal([]byte(raw), &r) != nil || r.W <= 0 || r.H <= 0 {
+				frameBusy = false
+				overlayFrames.clear()
+				return
+			}
+			bridge.CaptureJPEG(func(b []byte, e error) {
+				if e != nil || !valid() {
+					frameBusy = false
+					return
+				}
+				bridge.ExecuteScript(frameScript(video), func(raw string, e error) {
+					frameBusy = false
+					var after frameRect
+					if e != nil || !valid() || json.Unmarshal([]byte(raw), &after) != nil || after != r {
+						overlayFrames.clear()
+						return
+					}
+					if cropped := cropFrame(b, r); len(cropped) > 0 {
+						overlayFrames.put(id, rev, cropped)
+					}
+				})
+			})
+		})
+	}
+	go func() {
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				fyne.Do(capture)
 			}
 		}
 	}()

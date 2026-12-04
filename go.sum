@@ -1,3 +1,5 @@
+apptrix.org/components v0.0.0-20261204204539-753c10bc23b8 h1:Emom4ESUUjSTVBi9s1YalfHY1YfGOgFUiV7tX22YxaM=
+apptrix.org/components v0.0.0-20261204204539-753c10bc23b8/go.mod h1:5PwuzCp3wcPO6I6hFadrif+0CvddXYQn5kfr7zD6qb4=
 fyne.io/fyne/v2 v2.8.0 h1:KNUdIk1eKsXSPy/wU6MdiR1hppAPvyzbjPbtJ8h6EUQ=
 fyne.io/fyne/v2 v2.8.0/go.mod h1:tLJK7CVtUBOnMiSDR+J88t/quiGuEhwGs09tIVM1RXg=
 fyne.io/systray v1.12.2 h1:Y8DZxgLHsVQt6rY9Zrkkg+j67S7vv/1F2viOWKPpVeA=
