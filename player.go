@@ -226,7 +226,7 @@ func configureWebView(proxy, dir string) error {
 	if e := os.Setenv("WEBVIEW2_USER_DATA_FOLDER", profile); e != nil {
 		return e
 	}
-	return os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--proxy-server="+proxy+" --disable-quic --proxy-bypass-list=127.0.0.1;localhost")
+	return os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--proxy-server="+proxy+" --disable-quic --autoplay-policy=no-user-gesture-required --proxy-bypass-list=127.0.0.1;localhost")
 }
 func (p *Player) close() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

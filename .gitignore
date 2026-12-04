@@ -1,0 +1,5 @@
+.webview-patched/
+.webview-patched-tmp/
+TwitchMusicBot.exe
+WebView2Loader.dll
+run.log
