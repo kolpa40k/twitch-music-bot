@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin"><title>YouTube • Twitch Music Bot</title>
+<style>*{box-sizing:border-box}html,body{margin:0;background:#18181b;color:#eee;font:14px system-ui}body{padding:12px}h2{font-size:17px;margin:0 0 12px}button{background:#9146ff;color:white;border:0;padding:10px 15px;border-radius:6px;font:inherit;cursor:pointer}button:disabled{opacity:.55;cursor:default}#player,iframe{display:block;width:100%;height:max(200px,calc((100vw - 24px)*.5625));min-width:200px;min-height:200px;background:#0e0e10;border:0}#status{color:#ddd;overflow-wrap:anywhere}small{color:#aaa}</style></head>
+<body><h2>YouTube Player</h2><div id="player"></div><p id="status">Загрузка YouTube API…</p><button id="unlock" disabled>Разрешить воспроизведение</button><p><small>Управление очередью — слева. Не сворачивай и не скрывай видеоплеер во время воспроизведения.</small></p>
+<script>
+'use strict';
+let player,ready=false,armed=false,state=null,revision=-1,played=false,reported=false,requestedPause=null,volume=-1,polling=false,failed=false,apiProblem='',lastStatus='',lastKind='';
+const status=document.getElementById('status'),button=document.getElementById('unlock');
+function tell(kind,message,rev=state?.Revision,extra={}){
+  if(!Number.isSafeInteger(rev)||rev<0)return Promise.resolve();
+  return fetch('event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,message,revision:rev,...extra})}).then(r=>{if(!r.ok)throw Error('event '+r.status)});
+}
+function info(kind,text,force=false){status.textContent=text;if(force||text!==lastStatus||kind!==lastKind){lastStatus=text;lastKind=kind;tell(kind,text).catch(()=>{});}}
+function isCurrent(){try{return !!state?.Video&&revision===state.Revision&&new URL(player.getVideoUrl()).searchParams.get('v')===state.Video;}catch{return false;}}
+function ended(){if(!isCurrent()||!played||reported)return;reported=true;const rev=revision;tell('ended','Трек завершён',rev).catch(()=>{if(revision===rev)reported=false;});}
+function onYouTubeIframeAPIReady(){
+  player=new YT.Player('player',{width:'100%',height:240,playerVars:{origin:location.origin,playsinline:1,rel:0},events:{
+    onReady:()=>{ready=true;apiProblem='';button.disabled=false;info('ready','YouTube готов. Нажми «Разрешить воспроизведение».',true);},
+    onStateChange:e=>{
+      if(!isCurrent())return;
+      if(e.data===YT.PlayerState.PLAYING){played=true;failed=false;info('playing','Воспроизводится');}
+      else if(e.data===YT.PlayerState.ENDED)ended();
+      else if(e.data===YT.PlayerState.PAUSED)info('paused','Пауза');
+      else if(e.data===YT.PlayerState.BUFFERING)info('loading','Буферизация…');
+    },
+    onError:e=>{if(revision<0||revision!==state?.Revision)return;failed=true;const details={2:'некорректное видео',5:'ошибка HTML5-плеера',100:'видео удалено или закрыто',101:'автор запретил встраивание',150:'автор запретил встраивание',153:'нет идентификации клиента / Referer'};info('error','YouTube '+e.data+': '+(details[e.data]||'ошибка воспроизведения')+'. Повтори или пропусти трек.',true);},
+    onAutoplayBlocked:()=>{armed=false;button.disabled=false;info('blocked','Автозапуск заблокирован. Нажми кнопку в плеере.',true);}
+  }});
+}
+function apply(){
+  if(!ready||!state)return;
+  if(state.Volume!==volume){player.setVolume(state.Volume);volume=state.Volume;}
+  if(revision!==state.Revision){
+    revision=state.Revision;played=false;reported=false;failed=false;requestedPause=state.Paused;
+    if(!state.Video){player.stopVideo();info('ready','YouTube готов — очередь пуста.',true);return;}
+    if(!armed||state.Paused){player.cueVideoById(state.Video);info('ready',armed?'Трек на паузе':'Трек загружен. Нажми кнопку в плеере.',true);}
+    else {player.loadVideoById(state.Video);info('loading','Загрузка трека…',true);}
+    return;
+  }
+  if(!state.Video||failed||!armed)return;
+  if(requestedPause!==state.Paused){requestedPause=state.Paused;if(state.Paused)player.pauseVideo();else player.playVideo();}
+  if(played&&player.getPlayerState()===YT.PlayerState.ENDED)ended();
+}
+button.onclick=()=>{armed=true;button.disabled=true;apply();if(state?.Video&&!state.Paused&&!failed){player.playVideo();}else if(state?.Paused){info('ready','Готово. Нажми «Играть» в приложении.',true);}else{info('ready','Готово. Добавь трек.',true);}};
+async function poll(){
+  if(polling)return;polling=true;
+  try{
+    const response=await fetch('state',{cache:'no-store',signal:AbortSignal.timeout(4000)});if(!response.ok)throw Error('HTTP '+response.status);
+    const first=!state;state=await response.json();apply();
+    if(first){if(apiProblem)info('error',apiProblem,true);else if(!ready)info('loading','Загрузка YouTube API…',true);else if(!armed)info('ready','Нажми «Разрешить воспроизведение».',true);}
+    if(apiProblem)tell('error',apiProblem).catch(()=>{});
+    if(ready&&isCurrent()){
+      let title='';try{title=player.getVideoData?.()?.title||'';}catch{}
+      tell('progress','',revision,{title,position:player.getCurrentTime()||0,duration:player.getDuration()||0}).catch(()=>{});
+    }
+  }catch(e){if(ready){player.pauseVideo();requestedPause=true;}status.textContent='Связь с приложением потеряна: '+e.message;}
+  finally{polling=false;}
+}
+setInterval(poll,750);poll();
+const script=document.createElement('script');script.src='https://www.youtube.com/iframe_api';script.onerror=()=>{apiProblem='YouTube API недоступен. Проверь Happ и перезагрузи плеер.';info('error',apiProblem,true);};document.head.appendChild(script);
+setTimeout(()=>{if(!ready&&!apiProblem){apiProblem='YouTube не ответил за 20 секунд. Проверь прокси и перезагрузи плеер.';info('error',apiProblem,true);}},20000);
+</script></body></html>
