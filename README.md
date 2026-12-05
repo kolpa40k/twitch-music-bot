@@ -1,4 +1,4 @@
-# v0.9 IMPORTANT: use build.bat and the resulting TwitchMusicBot-Portable.exe. See OVERLAY-README.txt for current overlay and packaging instructions; earlier sections below describe historical versions.
+# v1.0 IMPORTANT: use build.bat and the resulting TwitchMusicBot-Portable.exe. See OVERLAY-README.txt for current overlay and packaging instructions; earlier sections below describe historical versions.
 
 # Twitch Music Bot v0.4 — Windows
 

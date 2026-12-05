@@ -1,4 +1,4 @@
-Twitch Music Bot v0.9 — experimental portable H.264 build
+Twitch Music Bot v1.0 — final portable build
 
 BUILD COMPUTER (Windows x64): close any old bot and its ffmpeg.exe first. Unpack into a new folder. Run build.bat. Go and GCC are required only for this step. The script builds the GUI, downloads the loader, FFmpeg if absent, and the official WebView2 bootstrapper, then packages them. Internet access to GitHub, Microsoft/NuGet and Go module servers is needed at build time. The first build can download about 200 MB of FFmpeg. No manual copying needed. Transfer ONLY TwitchMusicBot-Portable.exe, not TwitchMusicBot.exe. The portable launcher extracts components into LOCALAPPDATA and automatically installs the WebView2 Runtime if missing (internet and OS installation permissions may be needed). It never updates GPU drivers. Happ / a working local proxy is still required wherever YouTube is unavailable directly. Account data is not included.
 
