@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/jpeg"
 	"math"
 	"testing"
+	"time"
 )
 
 func TestOverlayCrop(t *testing.T) {
@@ -31,5 +33,34 @@ func TestOverlayCache(t *testing.T) {
 	f.clear()
 	if f.get("a", 2) != nil {
 		t.Fatal("clear")
+	}
+}
+
+func TestOverlayLatestOnly(t *testing.T) {
+	var f frameCache
+	f.put("a", 1, []byte{1})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, seq := f.next(ctx, "a", 1, 0)
+	f.put("a", 1, []byte{2})
+	f.put("a", 1, []byte{3})
+	b, next := f.next(ctx, "a", 1, seq)
+	if len(b) != 1 || b[0] != 3 || next <= seq {
+		t.Fatal("old frame queued")
+	}
+	short, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer stop()
+	if b, _ := f.next(short, "a", 1, next); b != nil {
+		t.Fatal("duplicate frame")
+	}
+}
+func TestOverlayWake(t *testing.T) {
+	var f frameCache
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	go func() { time.Sleep(10 * time.Millisecond); f.put("a", 1, []byte{4}) }()
+	b, _ := f.next(ctx, "a", 1, 0)
+	if len(b) != 1 || b[0] != 4 {
+		t.Fatal("missed notification")
 	}
 }

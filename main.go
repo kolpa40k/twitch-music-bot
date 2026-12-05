@@ -23,7 +23,7 @@ import (
 
 func main() {
 	a := app.NewWithID("local.twitchmusic.bot")
-	w := a.NewWindow("Twitch Music Bot v0.4")
+	w := a.NewWindow("Twitch Music Bot v0.7")
 	w.Resize(fyne.NewSize(1280, 800))
 	fail := func(e error) {
 		if e != nil {
@@ -687,6 +687,7 @@ func main() {
 			return ctx.Err() == nil && serial == ticket && !homeMode && n.Current != nil && n.Current.ID == id && n.Revision == rev
 		}
 		frameBusy = true
+		started := time.Now()
 		bridge.ExecuteScript(frameScript(video), func(raw string, e error) {
 			var r frameRect
 			if e != nil || !valid() || json.Unmarshal([]byte(raw), &r) != nil || r.W <= 0 || r.H <= 0 {
@@ -700,28 +701,35 @@ func main() {
 					return
 				}
 				bridge.ExecuteScript(frameScript(video), func(raw string, e error) {
-					frameBusy = false
 					var after frameRect
 					if e != nil || !valid() || json.Unmarshal([]byte(raw), &after) != nil || after != r {
+						frameBusy = false
 						overlayFrames.clear()
 						return
 					}
-					if cropped := cropFrame(b, r); len(cropped) > 0 {
-						overlayFrames.put(id, rev, cropped)
-					}
+					// JPEG decoding and encoding must not block Fyne's UI thread.
+					go func() {
+						cropped := cropFrame(b, r)
+						fyne.Do(func() {
+							frameBusy = false
+							if valid() && len(cropped) > 0 && time.Since(started) < 1500*time.Millisecond {
+								overlayFrames.put(id, rev, cropped)
+							}
+						})
+					}()
 				})
 			})
 		})
 	}
 	go func() {
-		tick := time.NewTicker(100 * time.Millisecond)
+		tick := time.NewTicker(time.Second / 30)
 		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				fyne.Do(capture)
+				fyne.DoAndWait(capture)
 			}
 		}
 	}()

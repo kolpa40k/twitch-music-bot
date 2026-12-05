@@ -1,11 +1,16 @@
-Twitch Music Bot — Single Browser Overlay v0.6 (experimental)
+Twitch Music Bot v0.7 — low latency overlay
 
-1. Close the previous bot. Extract the complete project into a new folder.
-2. Copy WebView2Loader.dll from the working v0.4/v0.5 into this folder.
-3. Run build.bat (required: patches the local WebView module), then TwitchMusicBot.exe.
-4. Keep Happ connected and start a track. Keep the video fully visible inside the bot; do not minimize the bot or scroll the video out of view.
-5. Streamlabs: Sources > + > Browser Source. URL http://127.0.0.1:8765/overlay ; width 960, height 630, FPS 30; Local file OFF.
-6. Remove old overlay window capture and mask, keep existing Application Audio Capture for bot audio. Monitor Off. No audio is carried by the browser overlay.
+1. Close the old bot. Extract this full source archive to a new directory.
+2. Copy WebView2Loader.dll from your old installation, then run build.bat.
+3. Run TwitchMusicBot.exe; keep the player window visible and video fully in view.
+4. Streamlabs Browser Source: http://127.0.0.1:8765/overlay , 960 x 630, 60 FPS.
+   Refresh cache. Keep the existing separate audio capture. No extra visual source.
+5. For actual delivered frame rate use http://127.0.0.1:8765/overlay?debug=1 .
+   Remove ?debug=1 after testing.
 
-The bot captures its existing WebView using CapturePreview, validates the YouTube video and visible rectangle before/after capture, crops in memory and serves only JPEG frames to loopback. It does not start a second YouTube player. Approximate maximum 10 frame requests/sec, actual FPS depends on WebView and machine. Cover fallback if frames unavailable. No capture of protected/black video is guaranteed. Existing UI and playback logic remain as before. Cost is current reward cost, not historical cost. Only use content you have rights to broadcast.
-Core/crop/cache tests and JS syntax verified on Linux; native Windows bridge, real video capture and Streamlabs not verified. If build fails, copy the error; if cover only, check full video visible, reload browser source, and check console. The older cover-only URL is /overlay?mode=cover.
+Capture target: 30 attempts/sec, one capture pipeline in flight. The browser
+waits for new frames, never requests an old frame twice, and skips intermediate
+frames if it falls behind. JPEG crop runs off the GUI thread. Actual FPS depends
+on WebView2 CapturePreview, video size and CPU; 30 FPS is not guaranteed.
+Caveat is loaded via Google Fonts as in the previous font patch.
+Settings/queue/profile use existing app data. Native Windows capture untested.

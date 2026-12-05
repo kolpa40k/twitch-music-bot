@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/jpeg"
@@ -12,12 +13,14 @@ import (
 
 type frameRect struct{ X, Y, W, H float64 }
 type frameCache struct {
-	mu     sync.RWMutex
-	id     string
-	rev    uint64
-	data   []byte
-	at     time.Time
-	demand time.Time
+	mu      sync.RWMutex
+	id      string
+	rev     uint64
+	data    []byte
+	at      time.Time
+	demand  time.Time
+	seq     uint64
+	changed chan struct{}
 }
 
 var overlayFrames frameCache
@@ -43,8 +46,46 @@ func (f *frameCache) put(id string, rev uint64, b []byte) {
 	f.rev = rev
 	f.data = b
 	f.at = time.Now()
+	f.notifyLocked()
 }
-func (f *frameCache) clear() { f.mu.Lock(); defer f.mu.Unlock(); f.data = nil }
+func (f *frameCache) notifyLocked() {
+	f.seq++
+	if f.changed != nil {
+		close(f.changed)
+	}
+	f.changed = make(chan struct{})
+}
+func (f *frameCache) clear() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.data != nil {
+		f.data = nil
+		f.notifyLocked()
+	}
+}
+
+// Wait for a new frame, never enqueue frames for a slow consumer.
+func (f *frameCache) next(ctx context.Context, id string, rev, after uint64) ([]byte, uint64) {
+	for {
+		f.mu.Lock()
+		f.demand = time.Now()
+		if f.id == id && f.rev == rev && f.seq > after && len(f.data) > 0 && time.Since(f.at) < time.Second {
+			b, seq := f.data, f.seq
+			f.mu.Unlock()
+			return b, seq
+		}
+		if f.changed == nil {
+			f.changed = make(chan struct{})
+		}
+		ch := f.changed
+		f.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, 0
+		case <-ch:
+		}
+	}
+}
 func cropFrame(b []byte, r frameRect) []byte {
 	for _, v := range []float64{r.X, r.Y, r.W, r.H} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
