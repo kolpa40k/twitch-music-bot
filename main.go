@@ -23,7 +23,7 @@ import (
 
 func main() {
 	a := app.NewWithID("local.twitchmusic.bot")
-	w := a.NewWindow("Twitch Music Bot v0.7")
+	w := a.NewWindow("Twitch Music Bot v0.8")
 	w.Resize(fyne.NewSize(1280, 800))
 	fail := func(e error) {
 		if e != nil {
@@ -64,6 +64,7 @@ func main() {
 	}
 	stopOverlay := startOverlay(store, metadata, configPath)
 	defer stopOverlay()
+	defer desktopCapture.stop()
 	status := widget.NewLabel("Twitch: не подключён")
 	status.Wrapping = fyne.TextWrapWord
 	playerStatus := widget.NewLabel("Плеер не подключён")
@@ -362,7 +363,7 @@ func main() {
 	doneButton.Disable()
 	var playButton, pauseButton, retryButton, skipButton *widget.Button
 	resetWatch := func() {
-		overlayFrames.clear()
+		desktopCapture.stop()
 		serial++ // ignore late asynchronous script results
 		requestInFlight = false
 		watching = false
@@ -634,7 +635,7 @@ func main() {
 			}
 		}, w)
 	}))
-	top := container.NewVBox(widget.NewLabelWithStyle("Twitch Music Bot  /  v0.4", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), status, playerStatus, container.NewBorder(nil, nil, thumb, nil, current), controls, container.NewBorder(nil, nil, widget.NewLabel("Громкость"), volumeLabel, volume), widget.NewSeparator(), container.NewBorder(nil, nil, nil, widget.NewButton("Добавить", add), input), counts)
+	top := container.NewVBox(widget.NewLabelWithStyle("Twitch Music Bot  /  v0.8", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), status, playerStatus, container.NewBorder(nil, nil, thumb, nil, current), controls, container.NewBorder(nil, nil, widget.NewLabel("Громкость"), volumeLabel, volume), widget.NewSeparator(), container.NewBorder(nil, nil, nil, widget.NewButton("Добавить", add), input), counts)
 	queueTab := container.NewBorder(top, edit, nil, nil, queue)
 	settings := container.NewVBox(widget.NewForm(widget.NewFormItem("Twitch Client ID", client), widget.NewFormItem("Название награды", title), widget.NewFormItem("Баллов", cost), widget.NewFormItem("Прокси Happ", proxy)), container.NewGridWithColumns(2, connect, disconnect), widget.NewLabel("После изменения прокси перезапусти приложение."), widget.NewButton("Сохранить настройки", func() { _, e := readConfig(); fail(e) }), widget.NewLabel("Данные: "+dir))
 	tabs := container.NewAppTabs(container.NewTabItem("Очередь", queueTab), container.NewTabItem("Настройки", container.NewVScroll(settings)))
@@ -644,6 +645,7 @@ func main() {
 	w.SetContent(split)
 	w.SetCloseIntercept(func() {
 		cancel()
+		desktopCapture.stop()
 		if view != nil {
 			view.Close()
 		}
@@ -663,73 +665,69 @@ func main() {
 		}
 	}()
 
-	// Capture only while a browser source requests frames. All WebView calls run on the UI thread.
-	var frameBusy bool
-	capture := func() {
-		if ctx.Err() != nil || frameBusy || !overlayFrames.requested() || view == nil || homeMode || !watching || view.Loading() {
+	// WGC runs outside the GUI. Query only the video rectangle, never capture screenshots.
+	var rectBusy bool
+	checkCapture := func() {
+		if ctx.Err() != nil || !overlayFrames.requested() || view == nil || homeMode || !watching || view.Loading() {
+			desktopCapture.stop()
 			return
 		}
 		s := store.snapshot()
 		if s.Current == nil {
+			desktopCapture.stop()
+			return
+		}
+		if rectBusy {
 			return
 		}
 		bridge, ok := view.(interface {
 			ExecuteScript(string, func(string, error))
-			CaptureJPEG(func([]byte, error))
 		})
 		if !ok {
+			desktopCapture.stop()
 			return
 		}
 		ticket := serial
-		id, video, rev := s.Current.ID, s.Current.Video, s.Revision
-		valid := func() bool {
+		id, rev := s.Current.ID, s.Revision
+		rectBusy = true
+		bridge.ExecuteScript(frameScript(s.Current.Video), func(raw string, e error) {
+			rectBusy = false
 			n := store.snapshot()
-			return ctx.Err() == nil && serial == ticket && !homeMode && n.Current != nil && n.Current.ID == id && n.Revision == rev
-		}
-		frameBusy = true
-		started := time.Now()
-		bridge.ExecuteScript(frameScript(video), func(raw string, e error) {
-			var r frameRect
-			if e != nil || !valid() || json.Unmarshal([]byte(raw), &r) != nil || r.W <= 0 || r.H <= 0 {
-				frameBusy = false
-				overlayFrames.clear()
+			if ctx.Err() != nil || serial != ticket || homeMode || view.Loading() || n.Current == nil || n.Current.ID != id || n.Revision != rev {
+				desktopCapture.stop()
 				return
 			}
-			bridge.CaptureJPEG(func(b []byte, e error) {
-				if e != nil || !valid() {
-					frameBusy = false
-					return
-				}
-				bridge.ExecuteScript(frameScript(video), func(raw string, e error) {
-					var after frameRect
-					if e != nil || !valid() || json.Unmarshal([]byte(raw), &after) != nil || after != r {
-						frameBusy = false
-						overlayFrames.clear()
-						return
-					}
-					// JPEG decoding and encoding must not block Fyne's UI thread.
-					go func() {
-						cropped := cropFrame(b, r)
-						fyne.Do(func() {
-							frameBusy = false
-							if valid() && len(cropped) > 0 && time.Since(started) < 1500*time.Millisecond {
-								overlayFrames.put(id, rev, cropped)
-							}
-						})
-					}()
-				})
-			})
+			var r frameRect
+			if e != nil || json.Unmarshal([]byte(raw), &r) != nil || r.W <= 0 || r.H <= 0 {
+				desktopCapture.stop()
+				return
+			}
+			h, cw, ch, e := captureWindow("Twitch Music Bot v0.8")
+			if e != nil {
+				desktopCapture.stop()
+				return
+			}
+			pos := a.Driver().AbsolutePositionForObject(view)
+			size := view.Size()
+			x, y := w.Canvas().PixelCoordinateForPosition(pos)
+			x2, y2 := w.Canvas().PixelCoordinateForPosition(fyne.NewPos(pos.X+size.Width, pos.Y+size.Height))
+			g, e := makeGeometry(h, cw, ch, x, y, x2-x, y2-y, r)
+			if e != nil {
+				desktopCapture.stop()
+				return
+			}
+			desktopCapture.update(ctx, captureKey{Geometry: g, ID: id, Revision: rev})
 		})
 	}
 	go func() {
-		tick := time.NewTicker(time.Second / 30)
+		tick := time.NewTicker(200 * time.Millisecond)
 		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				fyne.DoAndWait(capture)
+				fyne.DoAndWait(checkCapture)
 			}
 		}
 	}()

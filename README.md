@@ -40,3 +40,6 @@ Go + Fyne + Microsoft Edge WebView2. Обычная страница YouTube т�
 13 Go-тестов ядра, HTTP и логики завершения прошли на Linux с `-race`. Node-тест `node tests/watch.test.js` проверяет play/pause/volume/seek, рекламу, смену ID, завершение, страницу авторизации на имитации DOM. Скрипт сборки патча компилируется как Go-программа. Полная сборка Windows GUI, нативный COM-мост, реальная сессия, медиа и Twitch не проверены: среда Linux не имеет загруженных зависимостей GUI. Это тестовые исходники, не готовый EXE. Прямой режим использует HTMLMediaElement и best-effort getVideoData/getPlayerResponse обычной страницы YouTube, а не публичный IFrame API. Изменения сайта могут нарушить управление или распознавание завершения. Автовоспроизведение также зависит от браузера/сайта. Сохрани ручное управление как резерв.
 
 Apptrix components: https://github.com/ApptrixAI/components (закреплён commit 753c10bc23b8, GPL-3.0-or-later или коммерческая лицензия). Скрипт сохраняет исходные файлы и лицензии модуля в локальной копии, не модифицирует глобальный кэш. При распространении учитывай условия лицензии. WebView2 ExecuteScript: https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2 .
+
+## v0.8 overlay
+See OVERLAY-README.txt for the experimental Windows Graphics Capture setup.

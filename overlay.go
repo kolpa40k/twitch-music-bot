@@ -17,12 +17,13 @@ import (
 var overlayHTML string
 
 type overlayState struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	User   string `json:"user"`
-	Cost   int    `json:"cost"`
-	Cover  bool   `json:"cover"`
-	Paused bool   `json:"paused"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	User    string `json:"user"`
+	Cost    int    `json:"cost"`
+	Cover   bool   `json:"cover"`
+	Paused  bool   `json:"paused"`
+	Capture string `json:"capture"`
 }
 
 func overlayHandler(s *Store, m *Metadata, configPath string) http.Handler {
@@ -33,7 +34,7 @@ func overlayHandler(s *Store, m *Metadata, configPath string) http.Handler {
 	})
 	mux.HandleFunc("/overlay/state", func(w http.ResponseWriter, r *http.Request) {
 		n := s.snapshot()
-		out := overlayState{Paused: n.Paused}
+		out := overlayState{Paused: n.Paused, Capture: desktopCapture.info()}
 		if t := n.Current; t != nil {
 			meta := m.get(t.Video)
 			out.ID = t.ID
