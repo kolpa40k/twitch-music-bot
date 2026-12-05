@@ -10,7 +10,7 @@ import (
 func TestStreamArguments(t *testing.T) {
 	g := captureGeometry{HWND: 42, Left: 10, Top: 20, Right: 30, Bottom: 40}
 	a := strings.Join(streamArgs(g, encoder{"libx264", 30}), " ")
-	for _, v := range []string{"hwnd=42:", "crop_left=10", "fps=30", "libx264", "zerolatency", "empty_moov", "-f mp4 pipe:1"} {
+	for _, v := range []string{"hwnd=42:", "crop_left=10", "fps=30", "libx264", "zerolatency", "-bf 0", "-frag_duration 50000", "empty_moov", "-f mp4 pipe:1"} {
 		if !strings.Contains(a, v) {
 			t.Fatal(v)
 		}

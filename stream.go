@@ -110,7 +110,7 @@ func streamArgs(g captureGeometry, e encoder) []string {
 	filter := fmt.Sprintf("gfxcapture=hwnd=%d:capture_border=0:capture_cursor=0:max_framerate=%d:crop_left=%d:crop_top=%d:crop_right=%d:crop_bottom=%d:width=640:height=360:resize_mode=scale_aspect,hwdownload,format=bgra,fps=%d,format=yuv420p", g.HWND, e.fps, g.Left, g.Top, g.Right, g.Bottom, e.fps)
 	a := []string{"-hide_banner", "-nostdin", "-loglevel", "error", "-filter_threads", "2", "-f", "lavfi", "-i", filter, "-an"}
 	a = append(a, encoderArgs(e)...)
-	return append(a, "-movflags", "+empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "100000", "-flush_packets", "1", "-f", "mp4", "pipe:1")
+	return append(a, "-movflags", "+empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "50000", "-flush_packets", "1", "-f", "mp4", "pipe:1")
 }
 func demand() { overlayFrames.mu.Lock(); overlayFrames.demand = time.Now(); overlayFrames.mu.Unlock() }
 func (c *wgcCapture) serve(w http.ResponseWriter, r *http.Request, s *Store) {
