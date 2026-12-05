@@ -1,0 +1,43 @@
+package main
+
+import (
+ "archive/zip"
+ "bytes"
+ "crypto/sha256"
+ _ "embed"
+ "fmt"
+ "io"
+ "os"
+ "os/exec"
+ "path/filepath"
+ "syscall"
+ "strings"
+ "unsafe"
+)
+
+//go:embed payload.zip
+var payload []byte
+
+func main() { if err:=run(); err!=nil { msg,_:=syscall.UTF16PtrFromString(err.Error()); title,_:=syscall.UTF16PtrFromString("Twitch Music Bot Portable"); syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0,uintptr(unsafe.Pointer(msg)),uintptr(unsafe.Pointer(title)),0x10); os.Exit(1) } }
+func run() error {
+ root:=os.Getenv("LOCALAPPDATA"); if root=="" { return fmt.Errorf("LOCALAPPDATA is missing") }
+ hash:=sha256.Sum256(payload)
+ base:=filepath.Join(root,"TwitchMusicBotPortable")
+ if err:=os.MkdirAll(base,0700); err!=nil {return err}
+ dir:=filepath.Join(base,fmt.Sprintf("%x",hash[:16]))
+ if _,err:=os.Stat(dir); os.IsNotExist(err) {
+  tmp,err:=os.MkdirTemp(base,"extract-"); if err!=nil{return err}; defer os.RemoveAll(tmp)
+  r,err:=zip.NewReader(bytes.NewReader(payload),int64(len(payload))); if err!=nil{return err}
+  allowed:=map[string]bool{"TwitchMusicBot.exe":true,"ffmpeg.exe":true,"WebView2Loader.dll":true,"WebView2Setup.exe":true}
+  for _,f:=range r.File { if !allowed[f.Name] {return fmt.Errorf("Unexpected package entry: %s",f.Name)}; delete(allowed,f.Name); in,err:=f.Open(); if err!=nil{return err}; out,err:=os.OpenFile(filepath.Join(tmp,f.Name),os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600); if err!=nil{in.Close();return err}; _,err=io.Copy(out,in); in.Close(); closeErr:=out.Close(); if err!=nil{return err}; if closeErr!=nil{return closeErr} }
+  if len(allowed)!=0{return fmt.Errorf("Incomplete package")}; if err=os.Rename(tmp,dir); err!=nil {if _,e:=os.Stat(dir);e!=nil{return err}}
+ } else if err!=nil {return err}
+ for _,name:=range []string{"TwitchMusicBot.exe","ffmpeg.exe","WebView2Loader.dll","WebView2Setup.exe"} {if _,err:=os.Stat(filepath.Join(dir,name));err!=nil{return fmt.Errorf("Missing extracted file %s: %w",name,err)}}
+ if !runtimeInstalled(){ setup:=exec.Command(filepath.Join(dir,"WebView2Setup.exe"),"/silent","/install"); if err:=setup.Run();err!=nil && !runtimeInstalled(){return fmt.Errorf("WebView2 automatic installation failed: %w",err)}; if !runtimeInstalled(){return fmt.Errorf("WebView2 runtime not detected after installation")}}
+ cmd:=exec.Command(filepath.Join(dir,"TwitchMusicBot.exe"),os.Args[1:]...); cmd.Dir=dir; cmd.Env=append(os.Environ(),"TMB_FFMPEG="+filepath.Join(dir,"ffmpeg.exe")); return cmd.Run()
+}
+
+func runtimeInstalled() bool {
+ const key=`\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
+ for _,root:=range []string{"HKLM","HKCU"}{for _,view:=range []string{"/reg:32","/reg:64"}{cmd:=exec.Command("reg.exe","query",root+key,"/v","pv",view);cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000};b,e:=cmd.Output();if e==nil{for _,line:=range strings.Split(string(b),"\n"){f:=strings.Fields(line);if len(f)>=3&&f[0]=="pv"&&f[2]!="0.0.0.0"{return true}}}}};return false
+}

@@ -23,7 +23,7 @@ import (
 
 func main() {
 	a := app.NewWithID("local.twitchmusic.bot")
-	w := a.NewWindow("Twitch Music Bot v0.8")
+	w := a.NewWindow("Twitch Music Bot v0.9")
 	w.Resize(fyne.NewSize(1280, 800))
 	fail := func(e error) {
 		if e != nil {
@@ -635,7 +635,7 @@ func main() {
 			}
 		}, w)
 	}))
-	top := container.NewVBox(widget.NewLabelWithStyle("Twitch Music Bot  /  v0.8", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), status, playerStatus, container.NewBorder(nil, nil, thumb, nil, current), controls, container.NewBorder(nil, nil, widget.NewLabel("Громкость"), volumeLabel, volume), widget.NewSeparator(), container.NewBorder(nil, nil, nil, widget.NewButton("Добавить", add), input), counts)
+	top := container.NewVBox(widget.NewLabelWithStyle("Twitch Music Bot  /  v0.9", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), status, playerStatus, container.NewBorder(nil, nil, thumb, nil, current), controls, container.NewBorder(nil, nil, widget.NewLabel("Громкость"), volumeLabel, volume), widget.NewSeparator(), container.NewBorder(nil, nil, nil, widget.NewButton("Добавить", add), input), counts)
 	queueTab := container.NewBorder(top, edit, nil, nil, queue)
 	settings := container.NewVBox(widget.NewForm(widget.NewFormItem("Twitch Client ID", client), widget.NewFormItem("Название награды", title), widget.NewFormItem("Баллов", cost), widget.NewFormItem("Прокси Happ", proxy)), container.NewGridWithColumns(2, connect, disconnect), widget.NewLabel("После изменения прокси перезапусти приложение."), widget.NewButton("Сохранить настройки", func() { _, e := readConfig(); fail(e) }), widget.NewLabel("Данные: "+dir))
 	tabs := container.NewAppTabs(container.NewTabItem("Очередь", queueTab), container.NewTabItem("Настройки", container.NewVScroll(settings)))
@@ -702,7 +702,7 @@ func main() {
 				desktopCapture.stop()
 				return
 			}
-			h, cw, ch, e := captureWindow("Twitch Music Bot v0.8")
+			h, cw, ch, e := captureWindow("Twitch Music Bot v0.9")
 			if e != nil {
 				desktopCapture.stop()
 				return

@@ -1,3 +1,5 @@
+# v0.9 IMPORTANT: use build.bat and the resulting TwitchMusicBot-Portable.exe. See OVERLAY-README.txt for current overlay and packaging instructions; earlier sections below describe historical versions.
+
 # Twitch Music Bot v0.4 — Windows
 
 Go + Fyne + Microsoft Edge WebView2. Обычная страница YouTube теперь единственный режим воспроизведения. Отдельное окно Chrome/Edge для музыки не запускается. Сохранены очередь, метаданные, Twitch Device Code Flow и возврат баллов. Установка новых версий не требует удаления профиля.

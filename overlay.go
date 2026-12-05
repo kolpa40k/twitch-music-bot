@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 )
 
@@ -54,43 +53,7 @@ func overlayHandler(s *Store, m *Metadata, configPath string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(out)
 	})
-	mux.HandleFunc("/overlay/frame", func(w http.ResponseWriter, r *http.Request) {
-		n := s.snapshot()
-		if n.Current == nil || n.Current.ID != r.URL.Query().Get("id") {
-			http.NotFound(w, r)
-			return
-		}
-		b := overlayFrames.get(n.Current.ID, n.Revision)
-		if len(b) == 0 {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Write(b)
-	})
-	mux.HandleFunc("/overlay/next", func(w http.ResponseWriter, r *http.Request) {
-		n := s.snapshot()
-		if n.Current == nil || n.Current.ID != r.URL.Query().Get("id") {
-			http.NotFound(w, r)
-			return
-		}
-		after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
-		ctx, cancel := context.WithTimeout(r.Context(), 900*time.Millisecond)
-		defer cancel()
-		b, seq := overlayFrames.next(ctx, n.Current.ID, n.Revision, after)
-		latest := s.snapshot()
-		if latest.Current == nil || latest.Current.ID != n.Current.ID || latest.Revision != n.Revision {
-			http.NotFound(w, r)
-			return
-		}
-		if len(b) == 0 {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("X-Frame-Sequence", strconv.FormatUint(seq, 10))
-		w.Write(b)
-	})
+	mux.HandleFunc("/overlay/stream", func(w http.ResponseWriter, r *http.Request) { desktopCapture.serve(w, r, s) })
 	mux.HandleFunc("/overlay/cover", func(w http.ResponseWriter, r *http.Request) {
 		n := s.snapshot()
 		if n.Current == nil || n.Current.ID != r.URL.Query().Get("id") {

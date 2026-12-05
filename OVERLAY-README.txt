@@ -1,39 +1,9 @@
-Twitch Music Bot v0.8 — Windows Graphics Capture overlay (experimental)
+Twitch Music Bot v0.9 — experimental portable H.264 build
 
-Setup (Windows 10/11 x64, WebView2, Go/GCC as for v0.7):
-1. Close v0.7. Extract this archive to a NEW folder. Copy WebView2Loader.dll.
-2. Get a recent Windows x64 static FFmpeg build:
-   https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases
-   Choose ffmpeg-master-latest-win64-gpl.zip. Extract bin/ffmpeg.exe and place
-   it next to build.bat / TwitchMusicBot.exe. Run check-ffmpeg.bat.
-   The build must contain gfxcapture with crop options (FFmpeg 8.1+ or recent master).
-3. Run build.bat, then TwitchMusicBot.exe. Existing app data and profile remain.
-4. Start Happ and the bot's player; play a track. Keep the bot window unminimized,
-   the video completely in view. Don't resize or open account/settings dialogs
-   while the video is being captured on stream. Hide the overlay before doing so.
-5. Streamlabs: keep ONE Browser Source at http://127.0.0.1:8765/overlay
-   960 x 630, custom FPS 60. Refresh cache of current page. Enable shutdown source
-   when not visible if you want capture to stop off-scene. Keep existing audio source.
-6. Debug: http://127.0.0.1:8765/overlay?debug=1 (actual delivered FPS + WGC status).
-   Remove debug=1 after checking. Cover-only mode: ?mode=cover (no capture).
+BUILD COMPUTER (Windows x64): close any old bot and its ffmpeg.exe first. Unpack into a new folder. Run build.bat. Go and GCC are required only for this step. The script builds the GUI, downloads the loader, FFmpeg if absent, and the official WebView2 bootstrapper, then packages them. Internet access to GitHub, Microsoft/NuGet and Go module servers is needed at build time. The first build can download about 200 MB of FFmpeg. No manual copying needed. Transfer ONLY TwitchMusicBot-Portable.exe, not TwitchMusicBot.exe. The portable launcher extracts components into LOCALAPPDATA and automatically installs the WebView2 Runtime if missing (internet and OS installation permissions may be needed). It never updates GPU drivers. Happ / a working local proxy is still required wherever YouTube is unavailable directly. Account data is not included.
 
-No CapturePreview/JPEG crop in the GUI path: FFmpeg uses Windows Graphics Capture,
-D3D11 crop/scale, then one JPEG encode (640x360) and sends frames over a pipe.
-Go serves only the latest frame using the existing long-poll endpoint; there is
-no Go decode/re-encode, and no second YouTube player. The target is up to 60 FPS;
-the source video's frame rate and Windows/GPU/CPU determine actual delivery.
-If the bot can't find FFmpeg or capture fails, it shows the cover and logs errors.
-Capture is only started while the browser source requests video. The process
-is stopped on track navigation, closing the bot, or invalid video geometry.
-The overlay font remains Caveat via Google Fonts.
+TARGET COMPUTER: run portable EXE and configure Twitch/proxy as before. Keep the video portion of the bot visible, not minimized, not covered with its settings. In Streamlabs use one Browser Source, 960x630, 60 fps, URL http://127.0.0.1:8765/overlay. Disable browser audio and local file. Keep the existing separate application audio capture. Refresh cache. For debug use http://127.0.0.1:8765/overlay?debug=1. Only one active video overlay connection is supported; close other previews. If stream stops it reconnects and shows cover in the meantime. The video is muted: audio stays separate; synchronization is not guaranteed. Do not broadcast content without the necessary rights. Hide overlay when opening account/settings. Actual Windows Graphics Capture and Streamlabs playback have not been tested in the authoring environment.
 
-Optional: set TMB_OVERLAY_FPS=30 in PowerShell before running the EXE if CPU usage
-is high. Set TMB_FFMPEG to the full path of another compatible ffmpeg.exe.
-Audio stays on existing Application Audio Capture. This version reduces video
-capture delay but does not timestamp or mux audio; exact A/V sync is not guaranteed.
-Use a short local recording to check real sync before adjusting an audio offset.
+ENCODER: probes NVIDIA, AMD, Intel then libx264 on the computer running the bot. Defaults to 60 fps target on a working hardware encoder and 30 fps with libx264, 640x360. TMB_OVERLAY_FPS may override the capture cap (15-60); CPU capped at 30. Encoder probes and muxing do not prove that WGC supplies frames at the target rate. Actual hardware and browser decode behavior must be tested. A current supported Windows 10/11 x64 system is assumed. There is no guarantee for all older OS versions or machines. The old v0.8 monitor selection option was removed; the window alone is targeted.
 
-Verification: portable core tests, race detector, Windows cross-compile of core
-and JavaScript syntax checked. Native WGC/FFmpeg and GUI not tested on Windows.
-If the crop is incorrect or shows the wrong area, hide source immediately and
-send a screenshot of the bot layout and debug status. No desktop capture fallback.
+Redistribution: FFmpeg GPL build is an independent subprocess. If you share the resulting portable executable, you must satisfy the applicable FFmpeg and bundled dependency license/source distribution requirements; see https://ffmpeg.org/legal.html and the upstream build release. Do not distribute account tokens or profiles.

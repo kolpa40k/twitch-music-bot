@@ -2,18 +2,14 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"sync"
-	"time"
 )
 
 // Coordinates in physical pixels, relative to the verified window's client area.
@@ -62,7 +58,7 @@ func ffmpegPath() (string, error) {
 }
 func captureArgs(g captureGeometry, fps int) []string {
 	// gfxcapture crops and scales on D3D11. Download only the small cropped image.
-	filter := fmt.Sprintf("gfxcapture=hwnd=%d:monitor_idx=window:capture_border=0:capture_cursor=0:max_framerate=%d:crop_left=%d:crop_top=%d:crop_right=%d:crop_bottom=%d:width=640:height=360:resize_mode=scale_aspect,hwdownload,format=bgra", g.HWND, fps, g.Left, g.Top, g.Right, g.Bottom)
+	filter := fmt.Sprintf("gfxcapture=hwnd=%d:capture_border=0:capture_cursor=0:max_framerate=%d:crop_left=%d:crop_top=%d:crop_right=%d:crop_bottom=%d:width=640:height=360:resize_mode=scale_aspect,hwdownload,format=bgra", g.HWND, fps, g.Left, g.Top, g.Right, g.Bottom)
 	return []string{"-hide_banner", "-nostdin", "-loglevel", "error", "-filter_threads", "1", "-f", "lavfi", "-i", filter, "-an", "-fps_mode", "passthrough", "-c:v", "mjpeg", "-q:v", "5", "-threads", "2", "-f", "image2pipe", "-flush_packets", "1", "pipe:1"}
 }
 
@@ -101,104 +97,4 @@ type captureKey struct {
 	Geometry captureGeometry
 	ID       string
 	Revision uint64
-}
-type captureRun struct {
-	key        captureKey
-	cancel     context.CancelFunc
-	last       time.Time
-	started    time.Time
-	authorized time.Time
-}
-type wgcCapture struct {
-	mu     sync.Mutex
-	run    *captureRun
-	retry  time.Time
-	status string
-}
-
-var desktopCapture wgcCapture
-
-func (c *wgcCapture) info() string { c.mu.Lock(); defer c.mu.Unlock(); return c.status }
-func (c *wgcCapture) stopLocked() {
-	if c.run != nil {
-		c.run.cancel()
-		c.run = nil
-	}
-	overlayFrames.clear()
-}
-func (c *wgcCapture) stop() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.stopLocked()
-	c.status = "Capture idle"
-}
-func (c *wgcCapture) update(parent context.Context, key captureKey) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	if c.run != nil && c.run.key == key {
-		r := c.run
-		r.authorized = now
-		if now.Sub(r.started) < 8*time.Second || now.Sub(r.last) < 3*time.Second {
-			return
-		}
-		c.stopLocked()
-		c.status = "Capture stalled; restarting"
-		c.retry = now.Add(time.Second)
-	}
-	if c.run != nil {
-		c.stopLocked()
-		c.retry = time.Time{}
-	}
-	if now.Before(c.retry) {
-		return
-	}
-	path, e := ffmpegPath()
-	if e != nil {
-		c.status = "ffmpeg.exe not found"
-		c.retry = now.Add(5 * time.Second)
-		return
-	}
-	ctx, cancel := context.WithCancel(parent)
-	r := &captureRun{key: key, cancel: cancel, started: now, authorized: now}
-	c.run = r
-	c.status = "Starting Windows Graphics Capture"
-	go c.work(ctx, r, path)
-}
-func (c *wgcCapture) work(ctx context.Context, r *captureRun, path string) {
-	cmd := exec.CommandContext(ctx, path, captureArgs(r.key.Geometry, captureFPS())...)
-	hideCaptureConsole(cmd)
-	pipe, e := cmd.StdoutPipe()
-	if e == nil {
-		cmd.Stderr = os.Stderr
-		e = cmd.Start()
-	}
-	if e == nil {
-		e = readJPEGs(pipe, func(b []byte) {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if c.run != r || ctx.Err() != nil {
-				return
-			}
-			now := time.Now()
-			r.last = now
-			if now.Sub(r.authorized) > 600*time.Millisecond {
-				return
-			}
-			c.status = "WGC active"
-			overlayFrames.put(r.key.ID, r.key.Revision, b)
-		})
-		r.cancel()
-		_ = cmd.Wait()
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.run == r {
-		c.stopLocked()
-		c.retry = time.Now().Add(3 * time.Second)
-		c.status = "WGC stopped; check console / FFmpeg"
-		if e != nil {
-			log.Printf("WGC: %v", e)
-		}
-	}
 }
